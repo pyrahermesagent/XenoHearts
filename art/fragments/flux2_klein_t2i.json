@@ -1,0 +1,91 @@
+{
+  "_fragment": {
+    "name": "flux2_klein_t2i",
+    "version": "1",
+    "description": "Text-to-image with FLUX.2 Klein (distilled, cfg=1, few steps). Wiring derived from the official image_flux2_klein_9b_kv_image_edit template with the image-edit branches removed. Edit params in a blueprint and rebuild with `comfy workflow compose` - do not hand-edit.",
+    "terminal": false,
+    "inputs": {},
+    "outputs": {
+      "image": {"type": "IMAGE", "from": "25", "port": 0}
+    },
+    "params": {
+      "unet_name":  {"type": "COMBO",  "binds": "10.unet_name"},
+      "clip_name":  {"type": "COMBO",  "binds": "11.clip_name"},
+      "vae_name":   {"type": "COMBO",  "binds": "12.vae_name"},
+      "prompt":     {"type": "STRING", "binds": "13.text"},
+      "seed":       {"type": "INT",    "binds": "20.noise_seed", "default": 7},
+      "steps":      {"type": "INT",    "binds": "22.steps", "default": 4},
+      "width":      {"type": "INT",    "binds": "22.width", "default": 1024},
+      "height":     {"type": "INT",    "binds": "22.height", "default": 1024},
+      "latent_width":  {"type": "INT", "binds": "21.width", "default": 1024},
+      "latent_height": {"type": "INT", "binds": "21.height", "default": 1024}
+    }
+  },
+
+  "10": {
+    "class_type": "UNETLoader",
+    "_meta": {"title": "load Klein diffusion model"},
+    "inputs": {"unet_name": "PLACEHOLDER", "weight_dtype": "default"}
+  },
+  "11": {
+    "class_type": "CLIPLoader",
+    "_meta": {"title": "load Qwen3 text encoder"},
+    "inputs": {"clip_name": "PLACEHOLDER", "type": "flux2", "device": "default"}
+  },
+  "12": {
+    "class_type": "VAELoader",
+    "_meta": {"title": "load Flux.2 VAE"},
+    "inputs": {"vae_name": "PLACEHOLDER"}
+  },
+  "13": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {"title": "prompt"},
+    "inputs": {"text": "PLACEHOLDER", "clip": ["11", 0]}
+  },
+  "14": {
+    "class_type": "ConditioningZeroOut",
+    "_meta": {"title": "zeroed negative (distilled model)"},
+    "inputs": {"conditioning": ["13", 0]}
+  },
+  "15": {
+    "class_type": "CFGGuider",
+    "_meta": {"title": "guider cfg=1"},
+    "inputs": {"model": ["10", 0], "positive": ["13", 0], "negative": ["14", 0], "cfg": 1}
+  },
+  "20": {
+    "class_type": "RandomNoise",
+    "_meta": {"title": "noise"},
+    "inputs": {"noise_seed": 7}
+  },
+  "21": {
+    "class_type": "EmptyFlux2LatentImage",
+    "_meta": {"title": "empty latent"},
+    "inputs": {"width": 1024, "height": 1024, "batch_size": 1}
+  },
+  "22": {
+    "class_type": "Flux2Scheduler",
+    "_meta": {"title": "sigmas"},
+    "inputs": {"steps": 4, "width": 1024, "height": 1024}
+  },
+  "23": {
+    "class_type": "KSamplerSelect",
+    "_meta": {"title": "euler"},
+    "inputs": {"sampler_name": "euler"}
+  },
+  "24": {
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {"title": "sample"},
+    "inputs": {
+      "noise": ["20", 0],
+      "guider": ["15", 0],
+      "sampler": ["23", 0],
+      "sigmas": ["22", 0],
+      "latent_image": ["21", 0]
+    }
+  },
+  "25": {
+    "class_type": "VAEDecode",
+    "_meta": {"title": "decode"},
+    "inputs": {"samples": ["24", 0], "vae": ["12", 0]}
+  }
+}

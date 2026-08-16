@@ -1,0 +1,164 @@
+{
+  "_comment": "XenoHeart balance configuration. Every tunable gameplay value lives here. See DESIGN_DECISIONS.md for the rationale behind each invented value.",
+
+  "tick": {
+    "seconds_per_tick": 0.7,
+    "autosave_every_ticks": 50
+  },
+
+  "player": {
+    "base_hp": 2,
+    "regen_after_seconds": 20.0,
+    "unarmed_damage": 1,
+    "unarmed_attack_period_ticks": 1,
+    "spawn_q": 0,
+    "spawn_r": 0
+  },
+
+  "world": {
+    "chunk_size": 16,
+    "elevation_frequency": 0.045,
+    "elevation_octaves": 3,
+    "water_threshold": -0.34,
+    "hill_threshold": 0.42,
+    "tree_chance": 0.09,
+    "ore_chance": 0.012,
+    "ore_chance_dark": 0.05,
+    "chest_chance_dark": 0.012,
+    "tree_yield": 3,
+    "ore_yield": 3,
+    "spawn_safe_radius": 3,
+    "village_cell_chunks": 4,
+    "village_chance": 0.55,
+    "village_radius": 5,
+    "village_margin_tiles": 10,
+    "village_min_villagers": 2,
+    "village_max_villagers": 4,
+    "village_building_chance": 0.72,
+    "village_building_ext_chance": 0.5,
+    "village_spoke_chance": 0.45,
+    "dark_cell_chunks": 3,
+    "dark_chance": 0.6,
+    "dark_min_radius": 7,
+    "dark_max_radius": 11,
+    "dark_margin_tiles": 6,
+    "dark_min_distance_from_origin": 14,
+    "dark_village_clearance": 4
+  },
+
+  "enemies": {
+    "zombie": {
+      "hp": 3,
+      "damage": 1,
+      "attack_period_ticks": 2,
+      "move_period_ticks": 1,
+      "aggro_range": 9,
+      "wander_chance": 0.25
+    },
+    "wolf": {
+      "hp": 2,
+      "damage": 1,
+      "attack_period_ticks": 1,
+      "move_period_ticks": 1,
+      "aggro_range": 11,
+      "flank_bias": 0.6,
+      "wander_chance": 0.25
+    }
+  },
+
+  "spawning": {
+    "max_enemies_global": 20,
+    "max_enemies_per_area": 8,
+    "spawn_chance_per_tick": 0.35,
+    "spawn_min_distance_from_player": 3,
+    "spawn_max_distance_from_player": 8,
+    "despawn_distance": 24,
+    "enemy_weights": { "zombie": 60, "wolf": 40 }
+  },
+
+  "items": {
+    "wood":             { "name": "Wood",             "kind": "resource" },
+    "rare_ore":         { "name": "Rare Ore",         "kind": "resource" },
+    "darkness_crystal": { "name": "Darkness Crystal", "kind": "resource" },
+    "wooden_sword":     { "name": "Wooden Sword",     "kind": "weapon" },
+    "iron_sword":       { "name": "Ore Sword",        "kind": "weapon" },
+    "spear":            { "name": "Spear",            "kind": "weapon" },
+    "axe":              { "name": "Battle Axe",       "kind": "weapon" },
+    "hammer":           { "name": "War Hammer",       "kind": "weapon" },
+    "ultimate_sword":   { "name": "Xeno Blade",       "kind": "weapon" },
+    "wooden_armor":     { "name": "Wooden Armor",     "kind": "armor" },
+    "iron_armor":       { "name": "Ore Armor",        "kind": "armor" },
+    "ultimate_armor":   { "name": "Xeno Plate",       "kind": "armor" }
+  },
+
+  "weapons": {
+    "wooden_sword":   { "damage": 2, "pattern": "line1", "period_ticks": 1 },
+    "iron_sword":     { "damage": 3, "pattern": "line1", "period_ticks": 1 },
+    "spear":          { "damage": 2, "pattern": "line2", "period_ticks": 1 },
+    "axe":            { "damage": 2, "pattern": "arc3",  "period_ticks": 1 },
+    "hammer":         { "damage": 3, "pattern": "all6",  "period_ticks": 2 },
+    "ultimate_sword": { "damage": 6, "pattern": "arc3",  "period_ticks": 1 }
+  },
+
+  "armors": {
+    "wooden_armor":   { "bonus_hp": 2 },
+    "iron_armor":     { "bonus_hp": 4 },
+    "ultimate_armor": { "bonus_hp": 8 }
+  },
+
+  "recipes": {
+    "wooden_sword":   { "wood": 15 },
+    "wooden_armor":   { "wood": 25 },
+    "iron_sword":     { "wood": 10, "rare_ore": 8 },
+    "iron_armor":     { "wood": 15, "rare_ore": 12 },
+    "spear":          { "wood": 20, "rare_ore": 4 },
+    "axe":            { "wood": 12, "rare_ore": 10 },
+    "hammer":         { "wood": 8,  "rare_ore": 16 },
+    "ultimate_sword": { "wood": 20, "rare_ore": 25, "darkness_crystal": 2 },
+    "ultimate_armor": { "wood": 30, "rare_ore": 20, "darkness_crystal": 1 }
+  },
+
+  "chest_loot": [
+    { "item": "rare_ore",   "count": 4, "weight": 30 },
+    { "item": "wood",       "count": 8, "weight": 20 },
+    { "item": "iron_sword", "count": 1, "weight": 12 },
+    { "item": "iron_armor", "count": 1, "weight": 12 },
+    { "item": "spear",      "count": 1, "weight": 9 },
+    { "item": "axe",        "count": 1, "weight": 9 },
+    { "item": "hammer",     "count": 1, "weight": 8 }
+  ],
+
+  "trades": [
+    { "give": { "wood": 12 },              "get": { "rare_ore": 3 } },
+    { "give": { "rare_ore": 4 },           "get": { "wood": 20 } },
+    { "give": { "wood": 30 },              "get": { "rare_ore": 9 } },
+    { "give": { "rare_ore": 10 },          "get": { "wooden_armor": 1 } },
+    { "give": { "wood": 20, "rare_ore": 6 }, "get": { "spear": 1 } },
+    { "give": { "rare_ore": 14 },          "get": { "iron_sword": 1 } }
+  ],
+
+  "quests": {
+    "villager_quest_chance": 0.35,
+    "villager_trade_chance": 0.4,
+    "fetch": [
+      { "item": "wood",     "count": 20, "reward": { "rare_ore": 6 } },
+      { "item": "wood",     "count": 35, "reward": { "rare_ore": 12 } },
+      { "item": "rare_ore", "count": 6,  "reward": { "wood": 30 } },
+      { "item": "rare_ore", "count": 12, "reward": { "iron_sword": 1 } },
+      { "item": "wood",     "count": 50, "reward": { "iron_armor": 1 } }
+    ],
+    "kill": [
+      { "enemy": "zombie", "count": 3, "reward": { "wood": 15 } },
+      { "enemy": "zombie", "count": 6, "reward": { "rare_ore": 8 } },
+      { "enemy": "wolf",   "count": 3, "reward": { "rare_ore": 6 } },
+      { "enemy": "wolf",   "count": 5, "reward": { "iron_sword": 1 } },
+      { "enemy": "zombie", "count": 10, "reward": { "iron_armor": 1 } }
+    ]
+  },
+
+  "ui": {
+    "low_hp_vignette_start_fraction": 0.6,
+    "toast_seconds": 2.6,
+    "chest_reveal_seconds": 1.8
+  }
+}

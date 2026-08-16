@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- XenoHeart: an ink-outlined hex with a heart core -->
+  <polygon points="64,6 114,35 114,93 64,122 14,93 14,35" fill="#94d160" stroke="#14141c" stroke-width="7" stroke-linejoin="round"/>
+  <polygon points="64,18 104,41 104,87 64,110 24,87 24,41" fill="#5a8ad6" stroke="#14141c" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M64 92 C 40 74, 30 58, 40 46 C 47 38, 60 40, 64 50 C 68 40, 81 38, 88 46 C 98 58, 88 74, 64 92 Z"
+        fill="#c85b4a" stroke="#14141c" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="55" cy="52" r="5" fill="#ffd9b8" opacity="0.85"/>
+</svg>

@@ -1,0 +1,30 @@
+# XenoHeart title splash - 3 candidate variations, 16:9.
+# Art direction mirrors the in-game code-drawn style: bold ink outlines,
+# flat colors, hex-tile world, cute chubby anime hero, ominous dark area.
+output_prefix: outputs/splash
+
+foreach:
+  - id: hero_hill
+    prompt: "Flat vector illustration game key art, thick bold black ink outlines, clean flat cel shading. A cute chubby anime boy with short brown hair and a simple blue tunic stands heroically on a field of hexagonal grass tiles holding a small sword, seen from behind at three-quarter angle. The hexagon tiles are bright green with visible dark outlines. In the distance a dark purple corrupted zone with a large glowing purple crystal, spooky trees, and a red-roofed village on the horizon under a warm sky. No text, no letters, no watermark. Storybook adventure mood, high contrast, crisp geometric hex grid."
+    seed: 101
+  - id: crystal_close
+    prompt: "Flat vector illustration game key art, heavy black ink outlines, flat colors, minimal shading. Close view of a cute chubby anime boy with short brown hair and blue tunic raising a wooden sword toward a huge glowing purple darkness crystal on hexagonal tiles, purple mist, two cartoon zombies and a gray wolf silhouetted behind the crystal, bright green hex meadow in the foreground. No text, no letters, no watermark. Bold linework, geometric hexagon ground grid, adventure storybook style."
+    seed: 202
+  - id: world_vista
+    prompt: "Flat vector illustration game key art, bold clean black outlines, flat cel colors. A vast top-down-tilted world of hexagonal tiles: green meadows with round outlined trees, a small village with red roofs and sandy paths, a blue hex lake, brown hex hills, and one ominous dark purple region with a glowing crystal. A tiny cute chubby anime boy with short brown hair walks along the hexes. Warm sunset light. No text, no letters, no watermark. Crisp geometric hex grid, ink-outline storybook style."
+    seed: 303
+
+pipeline:
+  - fragment: flux2_klein_t2i
+    alias: art
+    params:
+      unet_name: "flux-2-klein-4b.safetensors"
+      clip_name: "qwen_3_4b.safetensors"
+      vae_name: "flux2-vae.safetensors"
+      prompt: $item.prompt
+      seed: $item.seed
+      steps: 8
+      width: 1280
+      height: 720
+      latent_width: 1280
+      latent_height: 720
