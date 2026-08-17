@@ -82,6 +82,38 @@ Notes:
 - The deploy uses `rsync --delete`: the web root mirrors `build/web/`
   exactly. Don't keep other files there.
 
+## GitHub Pages (secondary target)
+
+`.github/workflows/gh-pages.yml` publishes the same build to GitHub Pages on
+every push to `main` (and via *Run workflow*). It is independent of the
+Hetzner pipeline and needs no secrets — only a one-time repo setting:
+
+**Settings → Pages → Build and deployment → Source: GitHub Actions.**
+
+The site then lives at `https://<user>.github.io/<repo>/`. It runs the unit
+tests and the export, uploads `build/web/` as the Pages artifact, and deploys
+it with `actions/deploy-pages`. The Playwright browser smoke test is
+deliberately *not* repeated here — `deploy.yml` already runs it on the same
+commit, and it is the slowest step in CI.
+
+Why this works on Pages despite the usual Godot-on-web caveats:
+
+- The Web preset has `variant/thread_support=false`, so the build needs no
+  `SharedArrayBuffer` and therefore no `Cross-Origin-Opener-Policy` /
+  `Cross-Origin-Embedder-Policy` headers — which Pages cannot set. A threaded
+  export would **not** work there without the service-worker header shim.
+- The exported `index.html` references `index.js` / `index.wasm` / `index.pck`
+  / `YTGameSDK.js` relatively, so serving from the `/<repo>/` subpath is fine.
+- `.nojekyll` is written into the artifact so Pages serves the files verbatim.
+- Pages serves `.wasm` with the correct MIME type and gzips responses; the
+  ~39.5 MB wasm is well under the 100 MB per-file / 1 GB per-site limits, but
+  first load is heavier than the brotli-precompressed Hetzner deploy.
+
+Note the YouTube Playables wrapper loads `https://www.youtube.com/game_api/v1`;
+outside the YouTube iframe `in_playables_env()` is false, so saves go to
+localStorage (`src/platform/platform.gd`) and the Pages build plays as a
+normal web build.
+
 ## Manual deploy (from any machine with Godot + the templates)
 
 ```bash

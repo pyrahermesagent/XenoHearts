@@ -54,7 +54,8 @@ src/main/              scene root wiring sim ↔ view ↔ platform
 tests/                 headless unit tests (worldgen determinism, crafting, save/load…)
 tools/                 export script, browser test harness, feature finder
 art/                   comfy project that generated the splash art (FLUX.2 Klein)
-.github/workflows/     CI: test → export → browser smoke test → deploy to Hetzner
+.github/workflows/     CI: test → export → browser smoke test → deploy
+                       (Hetzner via rsync + GitHub Pages)
 docs/                  architecture, Playables integration, deployment, testing
 ```
 
@@ -92,6 +93,10 @@ smoke test) and deploys `build/web/` to a Hetzner server over rsync/SSH.
 Configure the repository secrets `HETZNER_HOST`, `HETZNER_USER`,
 `HETZNER_SSH_KEY`, `HETZNER_PATH` — details and server config (wasm MIME,
 compression) in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+A second workflow (`.github/workflows/gh-pages.yml`) publishes the same build
+to **GitHub Pages** — no secrets needed, just set *Settings → Pages → Source*
+to **GitHub Actions**.
 
 ## YouTube Playables
 
