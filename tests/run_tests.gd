@@ -4,16 +4,35 @@ extends SceneTree
 ## (run `godot --headless --path . --import` once first so the global class
 ## cache exists). Exits 0 when green, 1 when any test fails.
 
+## Ordered cheap-to-expensive so a broken foundation surfaces before the slow
+## integration suites spend a minute proving the same thing.
 const SUITES: Array[String] = [
+	# Foundations
 	"res://tests/test_hex.gd",
 	"res://tests/test_det.gd",
-	"res://tests/test_worldgen.gd",
-	"res://tests/test_world.gd",
+	"res://tests/test_tiles.gd",
+	"res://tests/test_balance_schema.gd",
+	# Rules
 	"res://tests/test_inventory.gd",
 	"res://tests/test_crafting.gd",
+	"res://tests/test_items.gd",
+	"res://tests/test_progression.gd",
 	"res://tests/test_offers.gd",
 	"res://tests/test_combat.gd",
+	# World
+	"res://tests/test_worldgen.gd",
+	"res://tests/test_dark_areas.gd",
+	"res://tests/test_world.gd",
+	"res://tests/test_dungeon.gd",
+	# Creatures
+	"res://tests/test_enemies.gd",
+	"res://tests/test_boss.gd",
+	# Integration
+	"res://tests/test_quests_dungeon.gd",
+	"res://tests/test_villagers.gd",
 	"res://tests/test_sim.gd",
+	"res://tests/test_determinism.gd",
+	"res://tests/test_migration.gd",
 	"res://tests/test_saveload.gd",
 ]
 

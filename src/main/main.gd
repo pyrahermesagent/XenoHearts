@@ -1,7 +1,12 @@
 class_name Main
 extends Node2D
-## Scene root and conductor: boots the platform save flow, owns the tick
-## timer, and wires the headless GameSim to the view/UI layers.
+## Scene root and conductor: boots the platform save flow, owns the tick timer,
+## and wires the headless [GameSim] to the view and UI layers.
+##
+## Everything below this line is presentation. The simulation never calls up
+## into the scene tree; it emits signals and this file decides what they look
+## and sound like. That separation is what lets the whole game be unit-tested
+## headlessly, and what keeps a new mechanic from needing renderer surgery.
 ##
 ## Game states:
 ##   BOOTING -> RUNNING <-> PAUSED (radial menu / pages; tree is paused)
@@ -15,6 +20,8 @@ const IDLE_LINES: Array[String] = [
 	"“You look like you could use a bigger sword.”",
 	"“Stay off the hills, they're steeper than they look.”",
 	"“Welcome to our little village!”",
+	"“They say the mazes out east were here before the villages.”",
+	"“Never chase a wolf. Let it come to you.”",
 ]
 
 var state := State.BOOTING
@@ -25,6 +32,7 @@ var _world_view: WorldView
 var _entity_layer: Node2D
 var _player_view: PlayerView
 var _enemy_views: Dictionary = {}
+var _boss_view: BossView
 var _camera: Camera2D
 var _hud: Hud
 var _pause_menu: PauseMenu
@@ -120,6 +128,8 @@ func _boot() -> void:
 	_player_view.set_weapon(sim.player.weapon_id)
 	_camera.reset_smoothing()
 	_hud.set_health_fraction(float(sim.player.hp) / sim.player.max_hp())
+	_refresh_progression_ui()
+	_refresh_depth_ui()
 
 	# YouTube resume is intentionally not auto-resuming gameplay: staying in
 	# the pause menu until the player taps Resume is both compliant and kind.
@@ -163,12 +173,12 @@ func _setup_web_hooks() -> void:
 		_perf_test = true
 		sim.god_mode = true
 		var placed := 0
-		var candidates := Hex.ring_area(sim.player.pos, 4)
-		for pos in candidates:
+		var types := ["zombie", "wolf", "bile_spitter", "rot_bloat", "stone_sentinel"]
+		for pos in Hex.ring_area(sim.player.pos, 4):
 			if placed >= 20:
 				break
 			if pos != sim.player.pos and sim.is_free_for_enemy(pos):
-				sim.debug_spawn("zombie" if placed % 2 == 0 else "wolf", pos)
+				sim.debug_spawn(types[placed % types.size()], pos)
 				placed += 1
 
 
@@ -204,6 +214,9 @@ func _wire_sim() -> void:
 	sim.enemy_hit.connect(_on_enemy_hit)
 	sim.enemy_died.connect(_on_enemy_died)
 	sim.enemy_despawned.connect(_on_enemy_despawned)
+	sim.enemy_attacked.connect(_on_enemy_attacked)
+	sim.effect_burst.connect(_on_effect_burst)
+	sim.consumable_used.connect(_on_consumable_used)
 	sim.save_requested.connect(func(_reason: String) -> void: _save())
 	sim.quests.quest_progress.connect(_on_quest_progress)
 	sim.player.hp_changed.connect(func(hp: int, max_hp: int) -> void:
@@ -211,15 +224,76 @@ func _wire_sim() -> void:
 	sim.player.equipment_changed.connect(func() -> void:
 		_player_view.set_weapon(sim.player.weapon_id))
 
+	# Progression
+	sim.xp_awarded.connect(_on_xp_awarded)
+	sim.leveled_up.connect(_on_leveled_up)
+
+	# Darkness
+	sim.dark_tier_changed.connect(_on_dark_tier_changed)
+
+	# Dungeons
+	sim.dungeon_entered.connect(_on_dungeon_entered)
+	sim.secret_hinted.connect(_on_secret_hinted)
+	sim.secret_revealed.connect(_on_secret_revealed)
+	sim.gate_opened.connect(_on_gate_opened)
+	sim.gate_locked.connect(_on_gate_locked)
+	sim.shrine_used.connect(_on_shrine_used)
+	sim.relic_granted.connect(_on_relic_granted)
+
+	# Boss
+	sim.boss_encounter_started.connect(_on_boss_started)
+	sim.boss_encounter_ended.connect(_on_boss_ended)
+	sim.boss_warning.connect(_on_boss_warning)
+	sim.boss_gate_sealed.connect(_on_boss_gate_sealed)
+	sim.boss_telegraphed.connect(_on_boss_telegraphed)
+	sim.boss_attack_resolved.connect(_on_boss_attack_resolved)
+	sim.boss_phase_changed.connect(_on_boss_phase_changed)
+	sim.boss_body_changed.connect(_on_boss_body_changed)
+	sim.boss_defeated.connect(_on_boss_defeated)
+	sim.boss_mote_dropped.connect(func(pos: Vector2i) -> void:
+		_entity_layer.add_child(Fx.Poof.new(_px(pos), UiKit.OK.lightened(0.4))))
+
+
+func _px(pos: Vector2i) -> Vector2:
+	return Hex.to_pixel(pos, WorldView.HEX_SIZE)
+
 
 func _on_tick() -> void:
 	if state != State.RUNNING:
 		return
 	sim.step()
-	# Keep enemy facings in sync after their AI turns.
+	# Keep creature facings in sync after their AI turns, and surface any
+	# telegraph they published this tick — the warning must be on screen for the
+	# whole tick the player has to react in.
 	for enemy_id in _enemy_views:
-		if sim.enemies.has(enemy_id):
-			_enemy_views[enemy_id].set_facing(sim.enemies[enemy_id].facing)
+		if not sim.enemies.has(enemy_id):
+			continue
+		var enemy: Enemy = sim.enemies[enemy_id]
+		var view: EnemyView = _enemy_views[enemy_id]
+		view.set_facing(enemy.facing)
+		view.set_state(enemy)
+		if not enemy.telegraph.is_empty():
+			_show_telegraph(enemy.telegraph)
+	if sim.boss_fight != null and sim.boss_fight.active:
+		_hud.update_boss(sim.boss_fight.boss)
+		if is_instance_valid(_boss_view):
+			_boss_view.position = _px(sim.boss_fight.boss.core)
+			_boss_view.set_facing(sim.boss_fight.boss.facing)
+	_refresh_depth_ui()
+	_refresh_supplies()
+
+
+func _show_telegraph(telegraph: Dictionary) -> void:
+	var tiles: Array = telegraph.get("tiles", [])
+	if tiles.is_empty():
+		return
+	var points: Array = []
+	for tile: Vector2i in tiles:
+		points.append(_px(tile))
+	_entity_layer.add_child(Fx.Telegraph.new(points, str(telegraph.get("kind", "slam")),
+		Balance.tick_seconds()))
+	if str(telegraph.get("kind", "")) != "tether":
+		_sfx.play("telegraph", -10.0)
 
 
 # --- Input -------------------------------------------------------------------
@@ -239,6 +313,7 @@ func _rotate(steps: int) -> void:
 	if state != State.RUNNING:
 		return
 	sim.rotate(steps)
+	_refresh_depth_ui()
 
 
 # --- Pause & screens ---------------------------------------------------------
@@ -248,6 +323,7 @@ func _toggle_pause() -> void:
 		State.RUNNING:
 			state = State.PAUSED
 			get_tree().paused = true
+			_refresh_progression_ui()
 			_pause_menu.visible = true
 			_save()
 			_sfx.play("ui")
@@ -311,10 +387,19 @@ func _open_pause_screen(which: String) -> void:
 			screen.equipped.connect(func(_id: String) -> void: _sfx.play("ui"))
 		"quests":
 			screen = QuestsScreen.new()
+		"character":
+			screen = CharacterScreen.new()
+			screen.talent_learned.connect(func(_track: String) -> void:
+				_sfx.play("level_up", -6.0)
+				_refresh_progression_ui())
+		_:
+			_pause_menu.visible = true
+			return
 	screen.sim = sim
 	screen.process_mode = Node.PROCESS_MODE_ALWAYS
 	screen.closed.connect(func() -> void:
 		_close_open_screen()
+		_refresh_progression_ui()
 		_pause_menu.visible = true)
 	add_child(screen)
 	_open_screen = screen
@@ -334,6 +419,60 @@ func _save() -> void:
 		Platform.store_save(SaveCodec.to_json(sim))
 
 
+# --- HUD refreshers ----------------------------------------------------------
+
+func _refresh_progression_ui() -> void:
+	var progression := sim.player.progression
+	_player_view.set_xp_fraction(progression.level_fraction())
+	_hud.set_unspent_points(progression.points)
+	_pause_menu.set_progression(progression.level, progression.level_fraction(),
+		progression.points)
+
+
+## Compass + veil. Cheap enough to run per tick: one area lookup and, when the
+## player carries a quest marker, one vector.
+func _refresh_depth_ui() -> void:
+	var tier := sim.world.dark_tier_at(sim.player.pos)
+	_hud.set_dark_tier(tier)
+	var area = sim.world.active_area_containing(sim.player.pos)
+	if area == null and sim.world.broken_crystals.size() \
+			>= int(Balance.world().get("dark_compass_min_broken", 1)):
+		# Once you have held a crystal you can feel the others, within range.
+		var reach := int(Balance.world().get("dark_compass_outside_range", 60))
+		for candidate in sim.world.active_dark_areas_near(sim.player.pos):
+			if Hex.distance(sim.player.pos, candidate.crystal_pos) <= reach:
+				area = candidate
+				break
+	if area != null:
+		_hud.set_compass(area.crystal_pos, sim.player.pos, "crystal")
+	else:
+		_hud.clear_compass("crystal")
+
+	var tracked := sim.quests.tracked_quest(sim.player.pos)
+	var marker := Offers.target_of(tracked,
+		"" if sim.world.dungeon_at(sim.player.pos) == null
+		else sim.world.dungeon_at(sim.player.pos).id) if not tracked.is_empty() \
+		else Vector2i.MAX
+	if marker != Vector2i.MAX:
+		_hud.set_compass(marker, sim.player.pos, "quest")
+	else:
+		_hud.clear_compass("quest")
+
+
+func _refresh_supplies() -> void:
+	var entries: Array = []
+	for id in Consumables.ids():
+		var count := sim.player.inventory.count(str(id))
+		if count <= 0 or not Consumables.is_armed(sim.player, str(id)):
+			continue
+		entries.append({
+			"id": str(id),
+			"count": count,
+			"ready": not Consumables.on_cooldown(sim.player, str(id)),
+		})
+	_hud.set_supplies(entries)
+
+
 # --- Sim event handlers ------------------------------------------------------
 
 func _tick_span() -> float:
@@ -341,16 +480,21 @@ func _tick_span() -> float:
 
 
 func _on_player_moved(_from: Vector2i, to: Vector2i) -> void:
-	_player_view.glide_to(Hex.to_pixel(to, WorldView.HEX_SIZE), _tick_span() * 0.5)
+	_player_view.glide_to(_px(to), _tick_span() * 0.5)
 	_world_view.update_visible(to)
+	if sim.boss_fight != null and sim.boss_fight.active:
+		sim.boss_fight.on_player_moved(sim, to)
 
 
 func _on_player_blocked(target: Vector2i) -> void:
-	_player_view.bump_toward(Hex.to_pixel(target, WorldView.HEX_SIZE), _tick_span() * 0.4)
+	_player_view.bump_toward(_px(target), _tick_span() * 0.4)
 
 
 func _on_player_attacked(tiles: Array, _weapon_id: String) -> void:
 	_player_view.swing()
+	var points: Array = []
+	for tile: Vector2i in tiles:
+		points.append(_px(tile))
 	_entity_layer.add_child(Fx.Slash.new(tiles))
 	_sfx.play("swing", -6.0)
 
@@ -368,6 +512,8 @@ func _on_player_died() -> void:
 	# view glides/camera-streaks across the world before the screen is black.
 	_tick_timer.stop()
 	_sfx.play("death")
+	_drop_boss_view()
+	_hud.hide_boss()
 	_show_death_transition()
 
 
@@ -399,7 +545,7 @@ func _show_death_transition() -> void:
 	tween.parallel().tween_property(subtitle, "modulate:a", 1.0, 0.55)
 	tween.tween_callback(func() -> void:
 		# Teleport the view to the spawn while hidden.
-		_player_view.position = Hex.to_pixel(sim.player.pos, WorldView.HEX_SIZE)
+		_player_view.position = _px(sim.player.pos)
 		_player_view.set_facing(sim.player.facing)
 		_world_view.update_visible(sim.player.pos)
 		_camera.reset_smoothing())
@@ -414,20 +560,23 @@ func _show_death_transition() -> void:
 
 
 func _on_item_gained(item_id: String, count: int, source: String) -> void:
-	if source == "chest":
-		return  # the chest reveal is the announcement
+	if source == "chest" or source == "dungeon_chest" or source == "dungeon_secret":
+		return  # the reveal is the announcement
 	if source == "craft" or get_tree().paused:
 		return  # pause-menu screens provide their own feedback
 	var label := "+%d %s" % [count, Balance.item_name(item_id)]
 	var above_player := _player_view.position + Vector2(0, -46)
 	_entity_layer.add_child(Fx.FloatText.new(above_player, label, UiKit.ACCENT_WARM))
 	match source:
-		"tree", "ore":
-			_sfx.play("chop", -4.0)
-		"crystal":
-			pass  # crystal fanfare handled in _on_crystal_broken
+		"crystal", "relic":
+			pass  # these have their own fanfare
+		"drop":
+			_sfx.play("pickup", -8.0)
 		_:
-			_sfx.play("pickup", -4.0)
+			if T.gather_item(sim.world.get_tile(Hex.neighbor(sim.player.pos, sim.player.facing))) != "":
+				_sfx.play("chop", -4.0)
+			else:
+				_sfx.play("pickup", -4.0)
 
 
 func _on_chest_opened(_pos: Vector2i, item_id: String, count: int) -> void:
@@ -440,9 +589,10 @@ func _on_chest_opened(_pos: Vector2i, item_id: String, count: int) -> void:
 
 
 func _on_crystal_broken(_area_id: String, pos: Vector2i) -> void:
-	_entity_layer.add_child(Fx.CrystalBurst.new(Hex.to_pixel(pos, WorldView.HEX_SIZE)))
+	_entity_layer.add_child(Fx.CrystalBurst.new(_px(pos)))
 	_sfx.play("crystal")
 	_hud.toast("The darkness lifts from this land!", UiKit.ACCENT_WARM)
+	_world_view.refresh_tiers()
 
 
 func _on_trade_offered(villager_id: String, trade: Dictionary) -> void:
@@ -469,12 +619,7 @@ func _on_villager_talked(_villager_id: String, kind: String, data: Dictionary) -
 			_world_view.refresh_badges()
 		"quest_progress":
 			var quest: Dictionary = data["quest"]
-			if quest.get("kind", "") == "kill":
-				_hud.toast("“Not done yet? %d of %d slain.”"
-					% [int(quest["progress"]), int(quest["count"])])
-			else:
-				_hud.toast("“Bring me %d %s, please.”"
-					% [int(quest["count"]), Balance.item_name(str(quest["item"]))])
+			_hud.toast("“%s”" % Offers.progress_text(quest, sim))
 		"quest_turned_in":
 			_sfx.play("quest")
 			_hud.toast("Quest complete!  Reward: " + Offers.reward_text(data["reward"]),
@@ -482,12 +627,16 @@ func _on_villager_talked(_villager_id: String, kind: String, data: Dictionary) -
 			_world_view.refresh_badges()
 		"quest_done":
 			_hud.toast("“Thanks again, hero!”")
+		"chain_complete":
+			_sfx.play("quest")
+			_hud.banner(str(data.get("title", "The questline ends")),
+				"Reward: " + Offers.reward_text(
+					data.get("capstone", {}).get("reward", {})))
+			_world_view.refresh_badges()
 
 
 func _on_quest_progress(quest: Dictionary) -> void:
-	if quest.get("kind", "") == "kill":
-		_hud.toast("Quest:  %d / %d %s defeated" % [int(quest["progress"]),
-			int(quest["count"]), str(quest["enemy"])])
+	_hud.toast("Quest:  " + Offers.progress_text(quest, sim))
 
 
 func _badge_for_villager(villager_id: String) -> String:
@@ -495,27 +644,173 @@ func _badge_for_villager(villager_id: String) -> String:
 		return ""
 	if sim.quests.is_active(villager_id):
 		return "quest"
-	match Offers.resolve(sim.world_seed, villager_id)["type"]:
+	var offer := Offers.resolve(sim.world_seed, villager_id)
+	match offer.get("type", Offers.OFFER_NONE):
 		Offers.OFFER_QUEST:
-			return "quest"
+			return "elder" if sim.world.villager_role(villager_id) == "elder" else "quest"
 		Offers.OFFER_TRADE:
 			return "trade"
 		_:
 			return ""
 
 
-# --- Enemy visuals -----------------------------------------------------------
+# --- Progression feedback ----------------------------------------------------
+
+func _on_xp_awarded(_amount: int, _source: String) -> void:
+	_player_view.set_xp_fraction(sim.player.progression.level_fraction())
+
+
+func _on_leveled_up(level: int, points: int) -> void:
+	_sfx.play("level_up")
+	_entity_layer.add_child(Fx.LevelUp.new(_player_view.position))
+	_hud.banner("Level %d" % level,
+		"+%d talent point%s — open the Character sheet" % [points, "" if points == 1 else "s"])
+	_refresh_progression_ui()
+
+
+# --- Darkness feedback -------------------------------------------------------
+
+func _on_dark_tier_changed(tier: int, area) -> void:
+	if tier < 0:
+		_hud.toast(str(Balance.world().get("dark_exit_line", "Sunlight. You are out.")))
+		return
+	var line := DarkTier.enter_line(tier)
+	if tier == 0 and area != null:
+		# On the way in, name the size of what the player is committing to.
+		for entry in Balance.world().get("dark_area_names", []):
+			if area.radius >= int(entry.get("min_radius", 0)):
+				line = str(entry.get("text", line))
+				break
+	if line != "":
+		_hud.toast(line, UiKit.ACCENT.lightened(0.3))
+
+
+# --- Dungeon feedback --------------------------------------------------------
+
+func _on_dungeon_entered(_dungeon_id: String, display_name: String) -> void:
+	_sfx.play("gate")
+	_hud.banner("You enter %s" % display_name, "Something down here is still awake.")
+
+
+func _on_secret_hinted(pos: Vector2i) -> void:
+	_entity_layer.add_child(Fx.Poof.new(_px(pos), Color(0.8, 0.75, 0.6)))
+	_sfx.play("chop", -8.0)
+
+
+func _on_secret_revealed(pos: Vector2i) -> void:
+	_sfx.play("secret")
+	_entity_layer.add_child(Fx.Burst.new(_px(pos), 1, "dust"))
+	_hud.toast("A hidden chamber opens.", UiKit.ACCENT_WARM)
+
+
+func _on_gate_opened(pos: Vector2i) -> void:
+	_sfx.play("gate")
+	_entity_layer.add_child(Fx.Poof.new(_px(pos), UiKit.ACCENT_WARM))
+	_hud.toast("The seal gives way.", UiKit.ACCENT_WARM)
+
+
+func _on_gate_locked(_pos: Vector2i, key_id: String) -> void:
+	_hud.toast("Sealed. You need %s." % Balance.item_name(key_id), UiKit.DANGER.lightened(0.3))
+
+
+func _on_shrine_used(pos: Vector2i) -> void:
+	_sfx.play("shrine")
+	_entity_layer.add_child(Fx.Poof.new(_px(pos), UiKit.OK.lightened(0.5)))
+	_hud.toast("The shrine mends you.", UiKit.OK.lightened(0.4))
+
+
+func _on_relic_granted(item_id: String, _source: String) -> void:
+	_sfx.play("relic")
+	var reveal := ChestReveal.new()
+	reveal.item_id = item_id
+	reveal.count = 1
+	reveal.finished.connect(_end_dialog)
+	_begin_dialog(reveal)
+	_hud.toast(Relics.flavor(item_id), UiKit.ACCENT_WARM)
+
+
+# --- Boss --------------------------------------------------------------------
+
+func _on_boss_started(boss: Boss, _fight: BossFight, _gear_ok: bool) -> void:
+	_sfx.play("boss_roar")
+	_drop_boss_view()
+	_boss_view = BossView.new()
+	_boss_view.setup(boss)
+	_boss_view.position = _px(boss.core)
+	_entity_layer.add_child(_boss_view)
+	_hud.show_boss(boss)
+	_hud.banner(boss.display_name(), "Break its limbs. Get inside.")
+
+
+func _on_boss_ended(_boss: Boss, reason: String) -> void:
+	_hud.hide_boss()
+	if reason != BossFight.REASON_VICTORY:
+		_drop_boss_view()
+
+
+func _on_boss_warning(lines: PackedStringArray) -> void:
+	for line in lines:
+		_hud.toast(line, UiKit.DANGER.lightened(0.35))
+
+
+func _on_boss_gate_sealed(_pos: Vector2i) -> void:
+	_sfx.play("gate")
+	_hud.toast("The way back closes.", UiKit.DANGER.lightened(0.3))
+
+
+func _on_boss_telegraphed(kind: String, tiles: Array, _resolve_tick: int) -> void:
+	var points: Array = []
+	for tile: Vector2i in tiles:
+		points.append(_px(tile))
+	_entity_layer.add_child(Fx.Telegraph.new(points, kind, Balance.tick_seconds()))
+	_sfx.play("telegraph", -8.0)
+
+
+func _on_boss_attack_resolved(_kind: String, tiles: Array) -> void:
+	if tiles.is_empty():
+		return
+	_entity_layer.add_child(Fx.Slash.new(tiles))
+	_sfx.play("hit", -2.0)
+
+
+func _on_boss_phase_changed(phase: int) -> void:
+	_sfx.play("boss_phase")
+	if is_instance_valid(_boss_view):
+		_boss_view.set_phase(phase)
+	_hud.toast("It changes.", UiKit.DANGER.lightened(0.3))
+
+
+func _on_boss_body_changed() -> void:
+	if is_instance_valid(_boss_view):
+		_boss_view.refresh_body()
+
+
+func _on_boss_defeated(_dungeon_id: String, boss: Boss) -> void:
+	_sfx.play("crystal")
+	_entity_layer.add_child(Fx.CrystalBurst.new(_px(boss.core)))
+	_hud.banner("%s falls" % boss.display_name(), "Something it was guarding remains.")
+	_drop_boss_view()
+
+
+func _drop_boss_view() -> void:
+	if is_instance_valid(_boss_view):
+		_boss_view.queue_free()
+	_boss_view = null
+
+
+# --- Creature visuals --------------------------------------------------------
 
 func _on_enemy_spawned(enemy: Enemy) -> void:
 	var view := EnemyView.new(enemy.type)
-	view.position = Hex.to_pixel(enemy.pos, WorldView.HEX_SIZE)
+	view.position = _px(enemy.pos)
 	view.set_facing(enemy.facing)
+	view.set_state(enemy)
 	_entity_layer.add_child(view)
 	_enemy_views[enemy.id] = view
 	enemy.moved.connect(func(_from: Vector2i, to: Vector2i) -> void:
 		if is_instance_valid(view):
-			view.glide_to(Hex.to_pixel(to, WorldView.HEX_SIZE), _tick_span() * 0.5))
-	# Spawn poof so enemies don't blink into existence.
+			view.glide_to(_px(to), _tick_span() * 0.5))
+	# Spawn poof so creatures don't blink into existence.
 	_entity_layer.add_child(Fx.Poof.new(view.position, Color(0.3, 0.28, 0.4)))
 
 
@@ -523,6 +818,26 @@ func _on_enemy_hit(enemy: Enemy, _damage: int) -> void:
 	if _enemy_views.has(enemy.id):
 		_enemy_views[enemy.id].hit_flash()
 	_sfx.play("hit", -3.0)
+
+
+func _on_enemy_attacked(enemy: Enemy, tiles: Array, kind: String) -> void:
+	if tiles.is_empty():
+		return
+	_entity_layer.add_child(Fx.Slash.new(tiles))
+	_sfx.play("beam" if kind == "beam" else "hit", -5.0)
+	if _enemy_views.has(enemy.id):
+		_enemy_views[enemy.id].hit_flash()
+
+
+func _on_effect_burst(pos: Vector2i, radius: int, fx: String) -> void:
+	_entity_layer.add_child(Fx.Burst.new(_px(pos), radius, fx))
+	_sfx.play("burst", -3.0)
+
+
+func _on_consumable_used(item_id: String) -> void:
+	_sfx.play("pickup", -2.0)
+	_hud.toast("%s used." % Balance.item_name(item_id), UiKit.OK.lightened(0.4))
+	_refresh_supplies()
 
 
 func _on_enemy_died(enemy: Enemy) -> void:

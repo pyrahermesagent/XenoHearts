@@ -37,10 +37,12 @@ func test_break_crystal_lifts_darkness() -> void:
 		return
 	check(world.is_dark(area.center), "area is dark before breaking")
 	var removed := world.break_crystal(area.crystal_pos)
-	eq(removed, area.id, "break reports the area id")
+	eq(str(removed.get("area_id", "")), area.id, "break reports the area id")
+	check(int(removed.get("unopened", -1)) >= 0,
+		"break reports how much unopened treasure the darkness swallowed")
 	check(not world.is_dark(area.center), "area no longer dark")
 	eq(world.get_tile(area.crystal_pos), T.Tile.GRASS, "crystal tile now grass")
-	eq(world.break_crystal(area.crystal_pos), "", "second break is a no-op")
+	check(world.break_crystal(area.crystal_pos).is_empty(), "second break is a no-op")
 
 
 func test_break_crystal_survives_save_state() -> void:

@@ -26,7 +26,7 @@ func test_bumping_tree_gathers_wood() -> void:
 	var tree_pos := Hex.neighbor(sim.player.pos, 0)
 	sim.world.set_tile(tree_pos, T.Tile.TREE)
 	sim.player.facing = 0
-	var tree_yield := int(Balance.world().get("tree_yield", 3))
+	var tree_yield := T.gather_yield(T.Tile.TREE)
 	for i in tree_yield:
 		eq(sim.world.get_tile(tree_pos), T.Tile.TREE, "tree still standing at hit %d" % i)
 		sim.step()
@@ -68,6 +68,19 @@ func test_water_blocks_movement() -> void:
 	eq(sim.player.pos, Vector2i.ZERO, "player did not enter water")
 
 
+func test_hazard_tiles_hurt_but_never_trap() -> void:
+	# A retracting trap must not leave a corridor permanently spent, and it must
+	# never be able to strand the player on a tile they cannot leave.
+	var sim := GameSim.new(8)
+	var trap_pos := Hex.neighbor(sim.player.pos, 0)
+	sim.world.set_tile(trap_pos, T.Tile.SPIKE_TRAP)
+	sim.player.facing = 0
+	sim.step()
+	eq(sim.player.pos, trap_pos, "the player walks onto the trap")
+	check(T.is_walkable_tile(sim.world.get_tile(sim.player.pos)),
+		"and can always walk off again")
+
+
 func test_enemy_cap_respected() -> void:
 	var sim := GameSim.new(3)
 	var cap := int(Balance.spawning().get("max_enemies_global", 20))
@@ -94,9 +107,10 @@ func test_crystal_break_removes_area_enemies() -> void:
 		return
 	sim.debug_spawn("zombie", area.center + Vector2i(2, 0), area.id)
 	sim.debug_spawn("wolf", area.center + Vector2i(0, 2), area.id)
-	# Keep the unrelated enemy inside despawn range of the player but outside
-	# the area being broken.
-	sim.debug_spawn("zombie", area.center + Vector2i(area.radius + 4, 0), "other_area")
+	# Keep the unrelated creature inside despawn range of the player: a dark
+	# area is now thousands of hexes across, so "just outside the rim" would be
+	# far past the despawn distance and the test would prove nothing.
+	sim.debug_spawn("zombie", area.crystal_pos + Vector2i(6, 0), "other_area")
 	# Teleport the player next to the crystal and bump it.
 	sim.player.pos = Hex.neighbor(area.crystal_pos, 3)
 	sim.player.facing = 0

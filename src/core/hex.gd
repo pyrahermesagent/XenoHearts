@@ -17,6 +17,17 @@ const DIRS: Array[Vector2i] = [
 
 const SQRT3 := 1.7320508075688772
 
+## Unit corner offsets for a pointy-top hex, precomputed once. The chunk
+## renderer draws ~256 hexes per canvas and used to pay 6 cos+sin per hex.
+const CORNER_OFFSETS: PackedVector2Array = [
+	Vector2(0.8660254037844387, 0.5),
+	Vector2(0.0, 1.0),
+	Vector2(-0.8660254037844387, 0.5),
+	Vector2(-0.8660254037844387, -0.5),
+	Vector2(-0.0, -1.0),
+	Vector2(0.8660254037844387, -0.5),
+]
+
 
 static func neighbor(pos: Vector2i, dir: int) -> Vector2i:
 	return pos + DIRS[posmod(dir, 6)]
@@ -69,9 +80,9 @@ static func _cube_round(fq: float, fr: float) -> Vector2i:
 ## The six corner points of a hex centered at `center` (pointy-top).
 static func corners(center: Vector2, size: float) -> PackedVector2Array:
 	var pts := PackedVector2Array()
+	pts.resize(6)
 	for i in 6:
-		var angle := deg_to_rad(60.0 * i + 30.0)
-		pts.append(center + Vector2(cos(angle), sin(angle)) * size)
+		pts[i] = center + CORNER_OFFSETS[i] * size
 	return pts
 
 
@@ -82,6 +93,61 @@ static func ring_area(center: Vector2i, radius: int) -> Array[Vector2i]:
 		for dr in range(maxi(-radius, -dq - radius), mini(radius, -dq + radius) + 1):
 			out.append(center + Vector2i(dq, dr))
 	return out
+
+
+## The hexes at exactly `radius` steps from `center`, walked clockwise starting
+## from the E-most corner. Radius 0 returns just the centre.
+static func ring(center: Vector2i, radius: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if radius <= 0:
+		out.append(center)
+		return out
+	# Start at the corner `radius` steps along direction 4 (NW), then walk each
+	# of the six edges; this is the standard ring walk and keeps the order
+	# stable, which matters for deterministic "first free hex" placement.
+	var pos := center + DIRS[4] * radius
+	for side in 6:
+		for _step in radius:
+			out.append(pos)
+			pos = neighbor(pos, side)
+	return out
+
+
+## Direction index of the straight hex line from `from` to `to`, or -1 when the
+## two are equal or not aligned on one of the six axes. Straight lines are
+## exactly the integer multiples of the six [constant DIRS].
+static func line_dir(from: Vector2i, to: Vector2i) -> int:
+	var d := to - from
+	if d == Vector2i.ZERO:
+		return -1
+	for i in 6:
+		var step := DIRS[i]
+		# Aligned iff d is a positive integer multiple of step.
+		if step.x == 0:
+			if d.x == 0 and d.y != 0 and (d.y > 0) == (step.y > 0):
+				return i
+		elif step.y == 0:
+			if d.y == 0 and d.x != 0 and (d.x > 0) == (step.x > 0):
+				return i
+		else:
+			if d.x % step.x == 0 and d.y % step.y == 0 \
+					and d.x / step.x == d.y / step.y and d.x / step.x > 0:
+				return i
+	return -1
+
+
+## Shortest turn from one facing toward another: -1, 0 or +1.
+static func turn_step(from_dir: int, to_dir: int) -> int:
+	var diff := posmod(to_dir - from_dir, 6)
+	if diff == 0:
+		return 0
+	return 1 if diff <= 3 else -1
+
+
+## Unsigned separation between two facings: 0 (identical) .. 3 (opposite).
+static func arc_delta(a: int, b: int) -> int:
+	var diff := posmod(a - b, 6)
+	return mini(diff, 6 - diff)
 
 
 ## Best single-step direction to walk from `from` toward `to`.
