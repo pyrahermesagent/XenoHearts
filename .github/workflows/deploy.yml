@@ -52,6 +52,22 @@ jobs:
       - name: Run unit tests
         run: ~/godot-bin/godot --headless --path . -s res://tests/run_tests.gd
 
+      - name: Headless balance probe
+        # Plays a full session with a bot on three seeds. The unit tests prove
+        # the rules are right; this proves a balance edit has not made the game
+        # unplayable — a soft-locked bot or a runtime error shows up here and
+        # nowhere else.
+        run: |
+          set -euo pipefail
+          for seed in 20260818 1 424242; do
+            out=$(~/godot-bin/godot --headless --path . -s res://tools/playtest.gd -- "$seed" 3000 2>&1)
+            echo "$out"
+            if echo "$out" | grep -E "SCRIPT ERROR|Invalid call|Invalid access"; then
+              echo "::error::playtest hit a runtime error on seed $seed"
+              exit 1
+            fi
+          done
+
   build:
     name: Export web build & browser smoke test
     runs-on: ubuntu-latest
@@ -97,6 +113,26 @@ jobs:
         # FPS bar is disabled here. The 60fps requirement is enforced by
         # tools/browser_test.mjs on real hardware (see docs/TESTING.md).
         run: node tools/browser_test.mjs build/web --min-fps 0
+
+      - name: Screenshot tour
+        # Renders every pause page and every set piece (village, the starter
+        # pocket, the three darkness bands, a dungeon approach, its maze, a
+        # gate, a boss arena) and uploads them. Reviewing a world-generation or
+        # palette change by reading a diff does not work; looking does.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          places=$(~/godot-bin/godot --headless --path . \
+            -s res://tools/find_features.gd -- 20260818 --json 2>&1 | grep "^{")
+          XH_PLACES="$places" node tools/screenshot_tour.mjs build/web screenshots 20260818
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+          retention-days: 14
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

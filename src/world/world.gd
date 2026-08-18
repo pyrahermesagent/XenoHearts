@@ -3,9 +3,14 @@ extends RefCounted
 ## Runtime world state: lazily generated chunks + player-made modifications.
 ##
 ## The immutable procedural layer lives in [WorldGen]; this class overlays
-## per-chunk deltas (mined trees/ores, opened chests, broken crystals) and
-## resolves the current tile at any coordinate. Deltas are the only world
-## state that needs saving — chunks regenerate from the seed.
+## per-chunk deltas (mined nodes, opened chests, broken crystals, revealed
+## secrets, unlocked gates) and resolves the current tile at any coordinate.
+## Deltas are the only world state that needs saving — chunks regenerate from
+## the seed.
+##
+## It is also where the sim asks spatial questions it should not have to answer
+## itself: how deep in the darkness is this hex, which dungeon is it in, is it
+## past a gate, how dangerous is it.
 
 ## Emitted whenever a tile changes, so renderers can redraw one chunk.
 signal tile_changed(pos: Vector2i, chunk: Vector2i)
@@ -20,11 +25,18 @@ var world_seed: int
 var deltas: Dictionary = {}
 ## area_id -> true; crystals the player has broken.
 var broken_crystals: Dictionary = {}
+## area_id -> how many of its chests the player has already opened.
+var opened_chests: Dictionary = {}
+## dungeon_id -> { "keys": int }  (gates and secrets live in the tile deltas)
+var dungeon_state: Dictionary = {}
 
 var _chunks: Dictionary = {}
 var _chunk_villagers: Dictionary = {}
 var _villager_by_pos: Dictionary = {}
+var _villager_roles: Dictionary = {}
 var _chunk_size: int
+## Memoised threat rank per hex; cleared when a dark area lifts.
+var _threat_cache: Dictionary = {}
 
 
 func _init(seed_value: int) -> void:
@@ -59,6 +71,7 @@ func ensure_chunk(chunk: Vector2i) -> void:
 	_chunk_villagers[chunk] = data["villagers"]
 	for villager in data["villagers"]:
 		_villager_by_pos[villager["pos"]] = villager["id"]
+		_villager_roles[villager["id"]] = str(villager.get("role", "villager"))
 
 
 ## Raw generated tile without deltas (used by renderers for the base pass).
@@ -97,7 +110,18 @@ func is_walkable(pos: Vector2i) -> bool:
 	return T.is_walkable_tile(get_tile(pos)) and not _villager_by_pos.has(pos)
 
 
-# --- Resource yields (trees / ores are mined over several bumps) -------------
+## What a depleted resource node leaves behind: bare ground outdoors, the
+## surrounding floor inside a dungeon (a grass tile in a crypt reads as a bug).
+func ground_under(pos: Vector2i) -> int:
+	if dungeon_at(pos) != null and is_inside_dungeon(pos):
+		var layout: Variant = _layout_at(pos)
+		if layout != null and layout.is_in_boss_room(pos):
+			return T.Tile.ROOM_FLOOR
+		return T.Tile.DUNGEON_FLOOR
+	return T.Tile.GRASS
+
+
+# --- Resource yields (nodes are mined over several bumps) --------------------
 
 func remaining_yield(pos: Vector2i, default_yield: int) -> int:
 	var key := chunk_key(chunk_of(pos))
@@ -135,6 +159,10 @@ func villager_at(pos: Vector2i) -> String:
 	return _villager_by_pos.get(pos, "")
 
 
+func villager_role(villager_id: String) -> String:
+	return str(_villager_roles.get(villager_id, "villager"))
+
+
 func villagers_in_chunk(chunk: Vector2i) -> Array:
 	ensure_chunk(chunk)
 	return _chunk_villagers.get(chunk, [])
@@ -155,22 +183,142 @@ func active_dark_areas_near(pos: Vector2i, extra: int = 0) -> Array:
 
 
 func is_dark(pos: Vector2i) -> bool:
-	for area in gen.dark_areas_near(pos):
-		if area.contains(pos) and is_area_active(area.id):
-			return true
-	return false
+	return dark_tier_at(pos) >= 0
 
 
-## Breaks the crystal at `pos`. Returns the removed area's id, or "" if no
-## active crystal is there.
-func break_crystal(pos: Vector2i) -> String:
+## Depth band of a hex: -1 in daylight, 0 (rim) .. 3 (heart) inside darkness.
+## When two areas could ever overlap the deeper band wins, so the player is
+## never told they are safer than they are.
+##
+## A dungeon interior is unconditionally dark, at a fixed band, whether or not
+## any dark area reaches it. A lit maze would read as an outdoor ruin, the veil
+## would never close in, and the creatures that live down there would have no
+## reason to be there.
+func dark_tier_at(pos: Vector2i) -> int:
+	var best := -1
 	for area in gen.dark_areas_near(pos):
-		if area.crystal_pos == pos and is_area_active(area.id):
-			broken_crystals[area.id] = true
-			set_tile(pos, T.Tile.GRASS)
-			dark_area_removed.emit(area.id)
-			return area.id
-	return ""
+		if not is_area_active(area.id):
+			continue
+		var dist := Hex.distance(pos, area.center)
+		if dist > area.radius:
+			continue
+		best = maxi(best, DarkTier.tier_for(dist, area.radius))
+	if is_inside_dungeon(pos):
+		best = maxi(best, int(Balance.world().get("dungeon_dark_tier", 2)))
+	return best
+
+
+func active_area_containing(pos: Vector2i):
+	for area in gen.dark_areas_near(pos):
+		if is_area_active(area.id) and area.contains(pos):
+			return area
+	return null
+
+
+## Breaks the crystal at `pos`. Returns { "area_id", "unopened" } or {} when
+## there is no active crystal there.
+func break_crystal(pos: Vector2i) -> Dictionary:
+	for area in gen.dark_areas_near(pos):
+		if area.crystal_pos != pos or not is_area_active(area.id):
+			continue
+		var unopened := 0
+		if bool(Balance.world().get("dark_break_clears_chests", true)):
+			unopened = maxi(0, chest_count_in(area) - int(opened_chests.get(area.id, 0)))
+		broken_crystals[area.id] = true
+		_threat_cache.clear()
+		set_tile(pos, T.Tile.GRASS)
+		dark_area_removed.emit(area.id)
+		return {"area_id": area.id, "unopened": unopened}
+	return {}
+
+
+## How many treasure chests this area was generated with.
+##
+## Computed from the pure decoration functions rather than by materialising the
+## chunks: a radius-52 area is 8 269 tiles, and generating the ~35 chunks that
+## covers would be a visible hitch. This is the same arithmetic generation uses,
+## so the count is exact.
+func chest_count_in(area) -> int:
+	var total := 0
+	for pos in Hex.ring_area(area.center, area.radius):
+		if gen.would_place_chest(pos, area):
+			total += 1
+	return total
+
+
+func note_chest_opened(pos: Vector2i) -> void:
+	var area = active_area_containing(pos)
+	if area != null:
+		opened_chests[area.id] = int(opened_chests.get(area.id, 0)) + 1
+
+
+# --- Dungeons ----------------------------------------------------------------
+
+## The dungeon whose footprint covers `pos`, or null.
+func dungeon_at(pos: Vector2i):
+	for site in gen.dungeons_near_rect(pos.x, pos.y, 1, 1):
+		if site.contains(pos):
+			return site
+	return null
+
+
+func _layout_at(pos: Vector2i):
+	var site = dungeon_at(pos)
+	if site == null:
+		return null
+	return gen.dungeon_layout(site)
+
+
+func is_inside_dungeon(pos: Vector2i) -> bool:
+	var layout = _layout_at(pos)
+	return layout != null and layout.tile_at(pos) >= 0
+
+
+func is_in_secret_room(pos: Vector2i) -> bool:
+	var layout = _layout_at(pos)
+	return layout != null and layout.is_in_secret_room(pos) >= 0
+
+
+func is_in_boss_arena(pos: Vector2i) -> bool:
+	var layout = _layout_at(pos)
+	return layout != null and layout.is_in_boss_room(pos)
+
+
+func is_past_first_gate(pos: Vector2i) -> bool:
+	var layout = _layout_at(pos)
+	return layout != null and layout.is_past_first_gate(pos)
+
+
+func dungeon_keys_taken(dungeon_id: String) -> int:
+	return int(dungeon_state.get(dungeon_id, {}).get("keys", 0))
+
+
+func note_key_taken(dungeon_id: String) -> void:
+	if not dungeon_state.has(dungeon_id):
+		dungeon_state[dungeon_id] = {}
+	dungeon_state[dungeon_id]["keys"] = dungeon_keys_taken(dungeon_id) + 1
+
+
+# --- Threat ------------------------------------------------------------------
+
+## Threat rank of a hex, memoised because the spawn director and every XP award
+## ask for it, and the answer only changes when a dark area lifts.
+func threat_rank_at(pos: Vector2i) -> int:
+	if _threat_cache.has(pos):
+		return int(_threat_cache[pos])
+	var site = dungeon_at(pos)
+	var dungeon_tier := 0
+	var in_arena := false
+	if site != null and is_inside_dungeon(pos):
+		dungeon_tier = site.tier
+		in_arena = is_in_boss_arena(pos)
+	var rank := Threat.rank(Hex.distance(pos, Vector2i.ZERO), dark_tier_at(pos),
+		dungeon_tier, in_arena)
+	# Bounded: an infinite world would otherwise grow this map forever.
+	if _threat_cache.size() > 4096:
+		_threat_cache.clear()
+	_threat_cache[pos] = rank
+	return rank
 
 
 # --- Persistence -------------------------------------------------------------
@@ -180,6 +328,8 @@ func export_state() -> Dictionary:
 		"seed": str(world_seed),
 		"deltas": deltas.duplicate(true),
 		"broken": broken_crystals.keys(),
+		"opened": opened_chests.duplicate(),
+		"dungeons": dungeon_state.duplicate(true),
 	}
 
 
@@ -203,3 +353,12 @@ func import_state(state: Dictionary) -> void:
 	broken_crystals = {}
 	for id in state.get("broken", []):
 		broken_crystals[str(id)] = true
+	opened_chests = {}
+	var raw_opened: Dictionary = state.get("opened", {})
+	for id in raw_opened:
+		opened_chests[str(id)] = int(raw_opened[id])
+	dungeon_state = {}
+	var raw_dungeons: Dictionary = state.get("dungeons", {})
+	for id in raw_dungeons:
+		dungeon_state[str(id)] = raw_dungeons[id]
+	_threat_cache.clear()
